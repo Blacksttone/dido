@@ -300,6 +300,31 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** This app's version number, so the page can check for updates. */
+        @JavascriptInterface
+        public int appVersion() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            } catch (Throwable e) {
+                return 0;
+            }
+        }
+
+        /** Opens a web link (e.g. the update download) in the phone's browser. */
+        @JavascriptInterface
+        public void openUrl(final String url) {
+            if (url == null || !url.startsWith("https://")) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        }
+
         /** Returns (once) the error that closed the app last time, or null. */
         @JavascriptInterface
         public String lastCrash() {

@@ -8,8 +8,9 @@
 # Keep that key: Android only installs a new Dido over an old one when both are signed with the same key.
 set -euo pipefail
 
-VERSION_CODE=4
-VERSION_NAME=1.3
+VERSION_CODE=5
+VERSION_NAME=1.4
+NOTES="New look, and Dido can now update itself."
 MIN_SDK=24      # Android 7.0
 TARGET_SDK=34   # Android 14
 
@@ -46,7 +47,15 @@ echo "4/5 Aligning"
 zipalign -f -p 4 "$OUT/dido-unsigned.apk" "$OUT/dido-aligned.apk"
 
 echo "5/5 Signing"
+if [ ! -f "$KEYSTORE" ] && [ -f "$HERE/signing-key.enc" ] && [ -n "${DIDO_KEY_PASSPHRASE:-}" ]; then
+  # restore the real Dido key (encrypted in the repo) so updates install over older versions
+  mkdir -p "$(dirname "$KEYSTORE")"
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:DIDO_KEY_PASSPHRASE -in "$HERE/signing-key.enc" \
+    | tar -xzf - -C "$(dirname "$KEYSTORE")"
+  echo "    Restored the Dido signing key from signing-key.enc"
+fi
 if [ ! -f "$KEYSTORE" ]; then
+  echo "    WARNING: no signing key. Set DIDO_KEY_PASSPHRASE to use the real one; a new key means users must reinstall."
   mkdir -p "$(dirname "$KEYSTORE")"
   (umask 077 && openssl rand -hex 24 > "$PASS_FILE")
   keytool -genkeypair -keystore "$KEYSTORE" -storetype PKCS12 -alias dido -keyalg RSA -keysize 3072 \
@@ -55,4 +64,13 @@ if [ ! -f "$KEYSTORE" ]; then
 fi
 apksigner sign --ks "$KEYSTORE" --ks-pass "file:$PASS_FILE" --min-sdk-version "$MIN_SDK" --v4-signing-enabled false --out "$APK" "$OUT/dido-aligned.apk"
 apksigner verify --min-sdk-version "$MIN_SDK" "$APK"
+# version.json tells installed apps that this version exists (read by the in-app update check).
+cat > "$REPO/version.json" <<JSON
+{
+  "versionCode": $VERSION_CODE,
+  "versionName": "$VERSION_NAME",
+  "notes": "$NOTES",
+  "apk": "https://github.com/blacksttone/dido/raw/ccr-8a1c6cb1-mas42z/Dido.apk"
+}
+JSON
 echo "Done: $APK ($(du -h "$APK" | cut -f1))"

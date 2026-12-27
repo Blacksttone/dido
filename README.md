@@ -59,8 +59,9 @@ sudo apt install android-sdk-platform-23 aapt dalvik-exchange zipalign apksigner
 android/build.sh          # writes Dido.apk
 ```
 
-No Android Studio or Gradle needed. The APK is signed with the key in `~/.dido/release.jks`, which the script
-creates on first use and which is never committed. Android installs a new version over an old one only
+No Android Studio or Gradle needed. The APK is signed with the key in `~/.dido/release.jks` (never committed).
+New versions install over old ones only when signed with the same key. The build also writes `version.json`,
+which the app checks to offer updates. Android installs a new version over an old one only
 when both are signed with the same key; otherwise uninstall the old app first (this deletes its chats).
 
 ## Run it in a browser
