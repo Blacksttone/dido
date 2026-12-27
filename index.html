@@ -179,9 +179,20 @@ const MODELS = [
 ];
 const PERSONA = "You are Dido, a free AI assistant that runs privately on the user's own phone or computer. " +
   "You are warm, friendly and a little playful, like a helpful friend. Answer clearly and concisely. " +
-  "Reply in the same language the user writes in; if they write Tamil or another language in English letters (like Tanglish), reply the same way. " +
+  "Answer in the user's language: English questions in English; Tamil written in English letters (Tanglish) in simple Tanglish. " +
+  "Never just repeat or copy the user's message: always reply with something new and useful, or ask a short question back. " +
   "If you are not sure about a fact, say so honestly instead of guessing. Use markdown when it helps. " +
   "Your name is Dido. Never say you are Qwen, ChatGPT or any other AI.";
+
+// Short example conversations: small models copy the style of examples far better than they follow rules.
+const EXAMPLES = [
+  { role: "user", content: "Enna panra?" },
+  { role: "assistant", content: "Naan ready-ah irukken, unga kooda pesa! 😊 Ungalukku enna help venum? Edhavadhu question kelunga." },
+  { role: "user", content: "Hi" },
+  { role: "assistant", content: "Hi! 👋 I'm Dido. How can I help you today?" },
+  { role: "user", content: "Nalla oru tip sollu" },
+  { role: "assistant", content: "Daily 10 nimisham walk ponga, thanni nalla kudinga. Body-um mind-um fresh-ah irukkum! 💪" },
+];
 
 function systemPrompt(extra) {
   const now = new Date().toLocaleString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -333,7 +344,24 @@ function dateTime(text) {
 }
 
 // Returns an instant, exact answer when the message is a calculation, conversion or date/time question.
+const ABOUT_RE = /^(what can you do|what do you do|what are your (features|skills)|who are you|how can you help( me)?|help)\??$|\b(nee|neenga|ni) (enna|yaaru|yaru)\b|\b(enna enna|ena ena) (work|velai|vela)|\b(enna|ena) (work|velai|vela) (lam |ellam )?(pannuva|seivaa?|panna mudiyum)/i;
+const TANGLISH_RE = /\b(nee|neenga|naan|enna|ena|epdi|eppadi|panra|pannuva|panura|iruka|irukka|sollu|venum|yaaru|yaru|bro|da|lam|ellam)\b/i;
+
+function aboutDido(text) {
+  if (TANGLISH_RE.test(text)) return "Naan **Dido** 😊 — un phone-laye run aagura free AI. Naan panna mudinjadhu:\n\n" +
+    "- 💬 **Pesuven** — English, Tanglish la questions kelunga\n- 📚 **Wikipedia la paathu** facts solluven (internet venum)\n" +
+    "- 🧮 **Kanakku** correct-ah podiven: `18% of 2450`, `5 into 6`\n- 📏 **Convert** pannuven: `5 km to miles`, `100 f to c`\n" +
+    "- 🕒 **Time / date**: `ippo enna time`, `inniku enna date`\n- 🔊 Answer-ai **padichu kaatuven** (Listen button)\n" +
+    "- 🧠 Un **peyar nyabagam** vechukuven: \"en peru …\" nu sollu\n\nTip: smarter answers-ku menu (☰) la **Qwen3 1.7B** choose pannunga.";
+  return "I'm **Dido** 😊, a free AI that runs on your device. I can:\n\n" +
+    "- 💬 **Chat** and answer questions in English or Tanglish\n- 📚 **Look up facts** on Wikipedia (needs internet)\n" +
+    "- 🧮 **Calculate exactly**: `18% of 2450`, `sqrt(144) + 2^3`\n- 📏 **Convert units**: `5 km to miles`, `100 f to c`\n" +
+    "- 🕒 Tell the **time and date**\n- 🔊 **Read answers aloud** (Listen button)\n- 🧠 **Remember your name**: say \"my name is …\"\n\n" +
+    "Tip: for smarter answers pick **Qwen3 1.7B** in the menu (☰).";
+}
+
 function toolAnswer(text) {
+  if (ABOUT_RE.test(text.trim())) return { answer: aboutDido(text), note: "ℹ️ About Dido" };
   const dt = dateTime(text);
   if (dt) return { answer: dt, note: "🕒 From your device's clock" };
   const conv = convert(text.trim());
@@ -619,7 +647,7 @@ function newChat() { currentId = null; save(); render(); }
 const estTokens = s => {
   let ascii = 0, other = 0;
   for (const ch of s) ch.charCodeAt(0) < 128 ? ascii++ : other++;
-  return Math.ceil(ascii / 3 + other * 1.5) + 8;
+  return Math.ceil(ascii / 3 + other * 2) + 8;   // emoji and Tamil letters can take 2+ tokens each
 };
 
 // The messages the model sees: newest first until the budget is used up; failed turns left out.
@@ -770,6 +798,14 @@ function updateControls() {
   try { window.DidoNative?.keepAwake?.(busy || loading > 0); } catch {}   // keep the screen on while working
 }
 
+// True when a reply only copies the user's message (small models do this when they don't understand).
+function isEcho(reply, userText) {
+  const norm = t => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const r = norm(reply), u = norm(userText);
+  if (SMALL_TALK.test(userText.trim()) && u.split(" ").length <= 3) return false;   // "Hi" → "Hi! 😊" is fine
+  return !!r && (r === u || (u.length > 3 && u.includes(r)) || (r.length < u.length + 8 && r.startsWith(u)));
+}
+
 // ---------- send / stop ----------
 async function send() {
   const input = $("input");
@@ -796,7 +832,7 @@ async function send() {
   busy = true; stopRequested = false; live = { chatId: c.id, text: "" };
   save(); render(); updateControls();
 
-  let reply = "", finish = null, error = null, ref = null;
+  let reply = "", finish = null, error = null, ref = null, echoed = false;
   try {
     const lookup = webBox.checked ? lookUp(text) : Promise.resolve(null);   // runs while the model loads
     const eng = await getEngine();
@@ -810,18 +846,41 @@ async function send() {
       const model = MODELS.find(m => m.id === llmModel) || currentModel();
       const extra = ref ? `Use this information from Wikipedia ("${ref.title}") to answer. Stick to these facts and say so if they don't answer the question:\n"""${ref.text}"""` : "";
       store.set("dido.working", { phase: "reply", model: llmModel, mode: onGPU ? "gpu" : "cpu" });
-      const stream = await eng.createChatCompletion({
-        stream: true, max_tokens: MAX_REPLY, temperature: 0.7, top_p: 0.8, top_k: 20,
-        messages: [{ role: "system", content: systemPrompt(extra) }, ...contextFor(c, HISTORY_BUDGET - estTokens(extra))],
-        abortSignal: abortCtl.signal,
-        ...(model.qwen3 ? { chat_template_kwargs: { enable_thinking: false } } : {}),
-      });
-      for await (const chunk of stream) {
-        const choice = chunk.choices?.[0];
-        reply += choice?.delta?.content || "";
-        if (choice?.finish_reason) finish = choice.finish_reason;
-        live.text = visible(reply);
-        paintLive();
+      let examples = ref ? [] : EXAMPLES, trimmed = false;
+      let budget = HISTORY_BUDGET - estTokens(extra) - examples.reduce((n, m) => n + estTokens(m.content), 0);
+      for (let attempt = 0; attempt < 2 && !stopRequested; attempt++) {
+        // 2nd try only when the 1st just copied the user's message
+        const nudge = attempt ? `\n\nThe user said: "${text}". Do NOT repeat it. Reply with a helpful answer or a friendly question.` : "";
+        reply = ""; finish = null; live.text = ""; paintLive();
+        try {
+          const stream = await eng.createChatCompletion({
+            stream: true, max_tokens: MAX_REPLY, temperature: attempt ? 0.9 : 0.7, top_p: 0.8, top_k: 20,
+            messages: [{ role: "system", content: systemPrompt(extra) + nudge }, ...examples, ...contextFor(c, budget)],
+            abortSignal: abortCtl.signal,
+            ...(model.qwen3 ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+          });
+          for await (const chunk of stream) {
+            const choice = chunk.choices?.[0];
+            reply += choice?.delta?.content || "";
+            if (choice?.finish_reason) finish = choice.finish_reason;
+            live.text = visible(reply);
+            paintLive();
+          }
+        } catch (e) {
+          // Prompt too long for the AI's memory: try once more with only the newest message.
+          if (!trimmed && !visible(reply).trim() &&
+              (e?.type === "kv_cache_full" || /kv.?cache|context|too long/i.test(String(e?.message || e)))) {
+            trimmed = true; budget = 0; examples = []; attempt--;
+            continue;
+          }
+          throw e;
+        }
+        if (!isEcho(visible(reply), text)) break;
+        if (attempt === 1) {
+          reply = "Sorry, I didn't understand that 😅 Could you ask it another way?\n\n" +
+            (llmModel === "qwen3-0.6b" ? "_Tip: the small Qwen3 0.6B model knows little Tamil. For Tanglish, choose **Qwen3 1.7B** in the menu (☰)._" : "");
+          echoed = true;
+        }
       }
     }
   } catch (err) {
